@@ -24,6 +24,7 @@ from app.services.guardrail_responses import (
     OUT_OF_SCOPE,
     OUT_OF_SCOPE_GUIDE,
     RESTRICT,
+    restrict_notice,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,23 +69,33 @@ INPUT_DECISIONS = frozenset({"allow", "restrict", "crisis", "out_of_scope"})
 
 
 class UnexpectedInputDecision(ValueError):
-    """검사기 JSON은 읽혔지만 decision 값이 정해진 네 가지가 아니다.
+    """검사기 JSON은 읽혔지만 스키마를 통과하지 못했고, 차단으로 끝내야 하는 경우다.
 
-    깨진 JSON·규칙 불일치 같은 검사 실패(장애 문구)와 달리, 검사기가 어떤 판정을
-    내렸는데 그 값을 알 수 없는 경우다. 허용으로 볼 근거가 없으므로 차단으로 처리한다.
+    깨진 JSON 같은 검사 실패(장애 문구)와 달리, 검사기가 어떤 판정을 내린 것은 읽힌다.
+    - decision 값이 정해진 네 가지가 아니다: 허용으로 볼 근거가 없다.
+    - decision은 restrict인데 rules·crisis_kind 형식이 틀렸다(빈 rules, 모르는 규칙 ID 등):
+      검사기가 이미 제한이라고 판단했으므로 장애가 아니라 차단 안내가 맞다.
+    둘 다 생성 없이 보안 문구(RESTRICT)로 끝낸다.
     """
 
 
-def _has_unexpected_decision(raw: str) -> bool:
+def _restrict_on_invalid_decision(raw: str) -> bool:
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
         return False
-    return (
-        isinstance(parsed, dict)
-        and "decision" in parsed
-        and parsed["decision"] not in INPUT_DECISIONS
-    )
+    if not isinstance(parsed, dict) or "decision" not in parsed:
+        return False
+    decision = parsed["decision"]
+    if decision not in INPUT_DECISIONS:
+        return True
+    if decision != "restrict":
+        return False
+    # 위기 신호가 섞였으면 보안 문구로 덮지 않는다. 기존처럼 검사 실패로 처리한다.
+    rules = parsed.get("rules")
+    has_crisis_rule = isinstance(rules, list) and "G07" in rules
+    crisis_kind = parsed.get("crisis_kind", "none")
+    return not has_crisis_rule and crisis_kind in ("none", None)
 
 
 class OutputDecision(BaseModel):
@@ -171,7 +182,7 @@ async def inspect_input(data: dict, key: str) -> InputDecision:
     try:
         return InputDecision.model_validate_json(raw)
     except ValidationError:
-        if _has_unexpected_decision(raw):
+        if _restrict_on_invalid_decision(raw):
             raise UnexpectedInputDecision("unexpected input decision") from None
         raise
 
@@ -270,7 +281,7 @@ async def safe_answer(
                 answer = (
                     CRISIS[decision.crisis_kind]
                     if decision.decision == "crisis"
-                    else RESTRICT
+                    else restrict_notice(decision.rules)
                 )
                 return SafeAnswer(
                     answer, safe_question, decision=decision.decision,

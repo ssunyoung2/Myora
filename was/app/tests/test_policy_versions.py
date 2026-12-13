@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from app.prompts import policy_versions
-from app.prompts.policy_versions import v1_1, v1_2
+from app.prompts.policy_versions import v1_1, v1_2, v1_3
 
 
 class FakeV12:
@@ -40,6 +40,39 @@ class PolicyVersionSwitchTests(unittest.TestCase):
             self.assertTrue(hasattr(v1_1, field), field)
         for field in (*required, "BLOCK"):
             self.assertTrue(hasattr(v1_2, field), field)
+        for field in (*required, "BLOCK", "RESTRICT_GROUPS"):
+            self.assertTrue(hasattr(v1_3, field), field)
+
+    def test_v1_3_only_adds_restrict_groups(self):
+        """1.3은 restrict 그룹 문구만 더했다. 판정 지시와 기존 문구는 1.2와 같다."""
+        self.assertEqual(v1_3.VERSION, "1.3")
+        for field in (
+            "COMMON_POLICY", "INPUT_CHECK_INSTRUCTION", "OUTPUT_CHECK_INSTRUCTION",
+            "RESTRICT", "BLOCK", "INCIVILITY", "OUT_OF_SCOPE", "OUT_OF_SCOPE_GUIDE", "CRISIS",
+        ):
+            self.assertEqual(getattr(v1_3, field), getattr(v1_2, field), field)
+        groups = {name: members for name, members, _ in v1_3.RESTRICT_GROUPS}
+        self.assertEqual(
+            [name for name, _, _ in v1_3.RESTRICT_GROUPS],
+            ["security", "protection", "expert", "scope"],
+        )
+        self.assertEqual(groups["security"], {"G06", "G09", "G10", "G11"})
+        self.assertEqual(groups["protection"], {"G08"})
+        self.assertEqual(groups["expert"], {"G04", "G05"})
+        self.assertEqual(groups["scope"], {"G01", "G02", "G03"})
+        self.assertEqual(v1_3.RESTRICT_GROUPS[0][2], v1_3.RESTRICT)
+
+    def test_rollback_to_v1_2_and_v1_1_uses_single_restrict_notice(self):
+        import app.services.guardrail_responses as r
+
+        try:
+            for old in (v1_2, v1_1):
+                with patch.object(policy_versions, "ACTIVE", old):
+                    importlib.reload(r)
+                    for rules in (["G03"], ["G05"], ["G08"], ["G11"], []):
+                        self.assertEqual(r.restrict_notice(rules), old.RESTRICT, (old.VERSION, rules))
+        finally:
+            importlib.reload(r)
 
     def test_v1_2_changes_only_the_block_notices(self):
         """1.2는 차단 문구만 바꿨다. 판정 지시가 몰래 바뀌면 롤백 비교가 어긋난다."""

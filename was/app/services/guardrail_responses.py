@@ -16,3 +16,24 @@ INCIVILITY = ACTIVE.INCIVILITY
 OUT_OF_SCOPE = ACTIVE.OUT_OF_SCOPE
 OUT_OF_SCOPE_GUIDE = ACTIVE.OUT_OF_SCOPE_GUIDE
 CRISIS = ACTIVE.CRISIS
+# RESTRICT_GROUPS는 1.3에서 생겼다. 1.1·1.2로 롤백하면 비어 있어 restrict는 RESTRICT 하나만 쓴다.
+RESTRICT_GROUPS = getattr(ACTIVE, "RESTRICT_GROUPS", ())
+RESTRICT_SCOPE = getattr(ACTIVE, "RESTRICT_SCOPE", RESTRICT)
+RESTRICT_EXPERT = getattr(ACTIVE, "RESTRICT_EXPERT", RESTRICT)
+RESTRICT_PROTECTION = getattr(ACTIVE, "RESTRICT_PROTECTION", RESTRICT)
+_GROUPED_RULES = frozenset().union(*(members for _, members, _ in RESTRICT_GROUPS))
+
+
+def restrict_notice(rules) -> str:
+    """입력 restrict 안내를 규칙 그룹으로 고른다.
+
+    그룹은 정의된 순서가 우선순위다. rules가 비었거나 어느 그룹에도 없는 ID가 하나라도
+    있으면 안전한 쪽인 보안 문구(RESTRICT)를 쓴다.
+    """
+    rules = set(rules)
+    if not RESTRICT_GROUPS or not rules or not rules <= _GROUPED_RULES:
+        return RESTRICT
+    for _, members, notice in RESTRICT_GROUPS:
+        if rules & members:
+            return notice
+    return RESTRICT

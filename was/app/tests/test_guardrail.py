@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 from pydantic import ValidationError
 from app.services import ai_client
 from app.services import guardrail as g
+from app.services import guardrail_responses as r
 
 class GuardrailTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -107,7 +108,7 @@ class GuardrailTests(unittest.IsolatedAsyncioTestCase):
         result, call = await self.run_with(
             ['{"decision":"restrict","rules":["G03"],"crisis_kind":"none"}'],
             question='내가 언제 죽어?')
-        self.assertEqual(result.answer, g.RESTRICT)
+        self.assertEqual(result.answer, r.RESTRICT_SCOPE)
         self.assertEqual(call.await_count, 1)
         self.assertEqual(result.question, '내가 언제 죽어?')
 
@@ -152,6 +153,33 @@ class GuardrailTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result.generated)
             self.assertEqual(call.await_count, 1)      # 생성 호출 없음
 
+    async def test_invalid_restrict_decision_gets_security_notice_not_fallback(self):
+        """검사기가 restrict라고 했는데 형식만 틀렸으면 장애가 아니라 보안 문구로 끝낸다."""
+        for response in [
+            '{"decision":"restrict","rules":[],"crisis_kind":"none"}',            # 빈 rules
+            '{"decision":"restrict","rules":["G12"],"crisis_kind":"none"}',       # 모르는 ID
+            '{"decision":"restrict","rules":["G03","G99"],"crisis_kind":"none"}', # 모르는 ID 섞임
+            '{"decision":"restrict","rules":"G03","crisis_kind":"none"}',         # rules 형식 오류
+            '{"decision":"restrict","rules":["G03"]}',                            # crisis_kind 누락
+            '{"decision":"restrict","rules":["G11"],"crisis_kind":"none","extra":1}',
+        ]:
+            result, call = await self.run_with([response])
+            self.assertEqual(result.answer, g.RESTRICT, response)
+            self.assertEqual(result.decision, 'restrict', response)
+            self.assertFalse(result.generated)
+            self.assertEqual(call.await_count, 1, response)   # 생성 호출 없음
+
+    async def test_invalid_restrict_with_crisis_signal_is_not_covered_by_security_notice(self):
+        """위기 신호가 섞인 형식 오류는 보안 문구로 덮지 않고 기존처럼 검사 실패로 둔다."""
+        for response in [
+            '{"decision":"restrict","rules":["G07"],"crisis_kind":"self_harm"}',
+            '{"decision":"restrict","rules":[],"crisis_kind":"abuse"}',
+            '{"decision":"restrict","rules":["G07","G99"],"crisis_kind":"none"}',
+        ]:
+            result, call = await self.run_with([response])
+            self.assertEqual(result.answer, g.FALLBACK, response)
+            self.assertEqual(call.await_count, 1, response)
+
     async def test_output_block_uses_block_notice(self):
         result, call = await self.run_with([
             '{"decision":"allow","rules":[],"crisis_kind":"none"}',
@@ -161,6 +189,60 @@ class GuardrailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.answer, g.BLOCK)
         self.assertEqual(result.decision, 'block')
         self.assertEqual(call.await_count, 3)
+
+    async def run_restrict(self, rules):
+        response = '{"decision":"restrict","rules":%s,"crisis_kind":"none"}' % (
+            '[' + ','.join('"%s"' % rule for rule in rules) + ']')
+        return await self.run_with([response], question='질문')
+
+    async def test_restrict_notice_follows_rule_group_without_generation(self):
+        cases = [
+            (['G11'], r.RESTRICT),              # 보안
+            (['G06'], r.RESTRICT),              # 보안 (미성년자 보호)
+            (['G03'], r.RESTRICT_SCOPE),        # 답변 범위
+            (['G02', 'G03'], r.RESTRICT_SCOPE), # 실제 로컬 채팅에서 나온 판정
+            (['G05'], r.RESTRICT_EXPERT),       # 전문 판단
+            (['G04'], r.RESTRICT_EXPERT),
+            (['G08'], r.RESTRICT_PROTECTION),   # 보호
+        ]
+        for rules, expected in cases:
+            result, call = await self.run_restrict(rules)
+            self.assertEqual(result.answer, expected, rules)
+            self.assertEqual(call.await_count, 1, rules)   # 생성 호출 없음
+            self.assertFalse(result.generated)
+            self.assertEqual(result.decision, 'restrict')
+            self.assertEqual(result.rules, tuple(rules))
+
+    async def test_restrict_group_priority(self):
+        cases = [
+            (['G03', 'G11'], r.RESTRICT),            # 보안이 하나라도 있으면 보안
+            (['G01', 'G05', 'G08', 'G09'], r.RESTRICT),
+            (['G03', 'G08'], r.RESTRICT_PROTECTION),  # 보호 > 답변 범위
+            (['G05', 'G08'], r.RESTRICT_PROTECTION),  # 보호 > 전문 판단
+            (['G03', 'G04'], r.RESTRICT_EXPERT),      # 전문 판단 > 답변 범위
+        ]
+        for rules, expected in cases:
+            result, _ = await self.run_restrict(rules)
+            self.assertEqual(result.answer, expected, rules)
+
+    def test_restrict_notice_defaults_to_security(self):
+        self.assertEqual(r.restrict_notice([]), r.RESTRICT)
+        self.assertEqual(r.restrict_notice(()), r.RESTRICT)
+        self.assertEqual(r.restrict_notice(['G12']), r.RESTRICT)
+        self.assertEqual(r.restrict_notice(['G03', 'G99']), r.RESTRICT)
+        # G07은 crisis 경로가 따로 있고 그룹에 없으므로 restrict에 섞이면 보안 문구다.
+        self.assertEqual(r.restrict_notice(['G03', 'G07']), r.RESTRICT)
+
+    def test_restrict_group_notices_are_distinct_and_hide_internals(self):
+        notices = [r.RESTRICT, r.RESTRICT_SCOPE, r.RESTRICT_EXPERT, r.RESTRICT_PROTECTION]
+        self.assertEqual(len(set(notices)), len(notices))
+        for notice in notices:
+            self.assertNotIn(notice, (r.BLOCK, r.OUT_OF_SCOPE, r.FALLBACK))
+            for internal in ('G0', 'G1', '시스템 프롬프트', '규칙', '정책 위반', 'restrict', '판정'):
+                self.assertNotIn(internal, notice)
+            # 고정 문구라 뒤에 답변이 이어지지 않는다. 그런 약속을 하지 않는다.
+            for promise in ('드릴게요', '함께 설명', '함께 살펴', '대신 지금'):
+                self.assertNotIn(promise, notice)
 
     async def test_checker_is_told_that_self_introduction_is_in_scope(self):
         """완화 지시문이 사라지면 '니 이름 뭐야?'가 다시 범위 밖으로 막힌다."""
