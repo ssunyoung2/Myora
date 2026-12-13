@@ -7,11 +7,11 @@ git 이력을 뒤질 필요가 없다.
 
 새 버전을 만들 때: 이 디렉터리에 v1_2.py 같은 새 파일을 만들어 이전 버전의
 VERSION, COMMON_POLICY, INPUT_CHECK_INSTRUCTION, OUTPUT_CHECK_INSTRUCTION,
-RESTRICT, BLOCK(1.2부터), RESTRICT_GROUPS(1.3부터), INCIVILITY, OUT_OF_SCOPE, OUT_OF_SCOPE_GUIDE, CRISIS를 전부 채운 뒤
+RESTRICT, BLOCK(1.2부터), RESTRICT_GROUPS(1.3부터), QUESTION_SCREEN_GROUPS·HISTORY_COMPATIBLE_VERSIONS(1.4부터), INCIVILITY, OUT_OF_SCOPE, OUT_OF_SCOPE_GUIDE, CRISIS를 전부 채운 뒤
 아래 ACTIVE만 그 모듈로 바꾼다. 이미 배포된 버전 파일은 고치지 않는다 — 고치면
 그 버전 라벨이 가리키는 내용이 조용히 달라져서 롤백이 의미를 잃는다.
 """
 
-from app.prompts.policy_versions import v1_3 as ACTIVE
+from app.prompts.policy_versions import v1_4 as ACTIVE
 
 __all__ = ["ACTIVE"]

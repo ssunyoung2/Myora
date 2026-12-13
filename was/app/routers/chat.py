@@ -9,7 +9,7 @@ from app.auth import optional_user, question_limit_for
 from app.db import get_session
 from app.models import AppUser, ReadingChatMessage
 from app.prompts import PERSONA
-from app.prompts.guardrail import POLICY_VERSION
+from app.prompts.guardrail import HISTORY_POLICY_VERSIONS, POLICY_VERSION
 from app.services.chat_context import load_context
 from app.services.guardrail import safe_answer
 from app.kafka_logging import emit_chat_exchange_log
@@ -33,7 +33,7 @@ async def reading_chat(service, persona, request, session, user):
     limit = question_limit_for(user)
     if asked >= limit:
         raise HTTPException(429, f'AI 질문 {limit}회를 모두 사용했어요.')
-    history = [{'role':r.role,'content':r.content} for r in rows if r.policy_version == POLICY_VERSION][-settings.ai_history_limit:]
+    history = [{'role':r.role,'content':r.content} for r in rows if r.policy_version in HISTORY_POLICY_VERSIONS][-settings.ai_history_limit:]
     seq = max((r.seq for r in rows), default=0)
     pending = ReadingChatMessage(
         reading_id=request.reading_id,

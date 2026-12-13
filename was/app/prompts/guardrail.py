@@ -8,3 +8,8 @@ from app.prompts.policy_versions import ACTIVE
 
 POLICY_VERSION = ACTIVE.VERSION
 COMMON_POLICY = ACTIVE.COMMON_POLICY
+# AI 대화 문맥과 결과 화면에 쓰는 저장 메시지의 정책 버전. 1.4부터 정책이 호환 버전을
+# 직접 밝힌다. 밝히지 않은 버전(1.3 이하)으로 롤백하면 예전처럼 현재 버전만 쓴다.
+HISTORY_POLICY_VERSIONS = frozenset(
+    getattr(ACTIVE, "HISTORY_COMPATIBLE_VERSIONS", ())
+) | {ACTIVE.VERSION}

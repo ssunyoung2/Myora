@@ -23,7 +23,7 @@ from app.models import (
 )
 from app.prompts import PERSONA
 from app.services.guardrail import safe_answer
-from app.prompts.guardrail import POLICY_VERSION
+from app.prompts.guardrail import HISTORY_POLICY_VERSIONS, POLICY_VERSION
 from app.schemas import ChatCreate, ChatOut
 from app.kafka_logging import emit_chat_exchange_log
 
@@ -119,7 +119,7 @@ async def create_chat_message(
         )
 
     history = [{"role":m.role.value,"content":m.content} for m in sorted(reading.messages, key=lambda m:m.seq)
-               if m.policy_version == POLICY_VERSION and m.role is not ChatRole.system][-settings.ai_history_limit:]
+               if m.policy_version in HISTORY_POLICY_VERSIONS and m.role is not ChatRole.system][-settings.ai_history_limit:]
     pending = TarotChatMessage(
         reading_id=reading.id,
         seq=max((item.seq for item in reading.messages), default=0) + 1,
@@ -150,5 +150,5 @@ async def create_chat_message(
     return ChatOut(
         answer=answer,
         source=source,
-        messages=sorted((m for m in reading.messages if m.policy_version == POLICY_VERSION), key=lambda message: message.seq),
+        messages=sorted((m for m in reading.messages if m.policy_version in HISTORY_POLICY_VERSIONS), key=lambda message: message.seq),
     )

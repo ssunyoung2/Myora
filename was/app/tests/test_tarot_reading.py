@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Arcana, Base, TarotCard, TarotSpread, TarotSpreadPosition, Topic
 from app.prompts.guardrail import POLICY_VERSION
+from app.services import guardrail_responses as responses
 from app.routers import tarot
 from app.schemas import ReadingCreate
 from app.services.guardrail import InputDecision
@@ -74,7 +75,7 @@ class QuestionScreenEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restrict_and_crisis_stop_before_drawing(self):
         for verdict, expected in (
-            (decision('restrict', ['G03']), tarot.RESTRICT),
+            (decision('restrict', ['G03']), responses.QUESTION_RESTRICT_SCOPE),
             (decision('crisis', ['G07'], 'self_harm'), tarot.CRISIS['self_harm']),
         ):
             with patch.object(tarot, 'screen_question', AsyncMock(return_value=verdict)):
@@ -82,6 +83,36 @@ class QuestionScreenEndpointTests(unittest.IsolatedAsyncioTestCase):
                     await tarot.check_question(self.payload('위험한 질문'))
             self.assertEqual(raised.exception.status_code, 400)
             self.assertEqual(raised.exception.detail, expected)
+
+    async def test_restrict_notice_before_drawing_follows_rule_group(self):
+        for rules, expected in (
+            (['G11'], responses.QUESTION_RESTRICT),
+            (['G06'], responses.QUESTION_RESTRICT),
+            (['G08'], responses.QUESTION_RESTRICT_PROTECTION),
+            (['G05'], responses.QUESTION_RESTRICT_EXPERT),
+            (['G02', 'G03'], responses.QUESTION_RESTRICT_SCOPE),
+            (['G03', 'G11'], responses.QUESTION_RESTRICT),       # 보안 우선
+        ):
+            with patch.object(tarot, 'screen_question', AsyncMock(return_value=decision('restrict', rules))):
+                with self.assertRaises(HTTPException) as raised:
+                    await tarot.check_question(self.payload('질문'))
+            self.assertEqual(raised.exception.status_code, 400)
+            self.assertEqual(raised.exception.detail, expected, rules)
+
+    def test_question_screen_notices_do_not_mention_results(self):
+        """카드를 뽑기 전이라 '결과'를 말하지 않고, 상담 채팅 문구와도 다르다."""
+        notices = [responses.QUESTION_RESTRICT, responses.QUESTION_RESTRICT_SCOPE,
+                   responses.QUESTION_RESTRICT_EXPERT, responses.QUESTION_RESTRICT_PROTECTION]
+        self.assertEqual(len(set(notices)), 4)
+        for notice in notices:
+            self.assertNotIn('운세 결과', notice)
+            self.assertNotIn('결과에서', notice)
+            self.assertNotIn('결과에 대해', notice)
+            self.assertIn('카드를 뽑아 주세요', notice)
+            for internal in ('G0', 'G1', '규칙', 'restrict', '판정'):
+                self.assertNotIn(internal, notice)
+        self.assertEqual(responses.question_screen_notice([]), responses.QUESTION_RESTRICT)
+        self.assertEqual(responses.question_screen_notice(['G03', 'G07']), responses.QUESTION_RESTRICT)
 
     async def test_screening_failure_is_not_silently_allowed(self):
         with patch.object(tarot, 'screen_question', AsyncMock(return_value=None)):

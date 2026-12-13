@@ -21,19 +21,33 @@ RESTRICT_GROUPS = getattr(ACTIVE, "RESTRICT_GROUPS", ())
 RESTRICT_SCOPE = getattr(ACTIVE, "RESTRICT_SCOPE", RESTRICT)
 RESTRICT_EXPERT = getattr(ACTIVE, "RESTRICT_EXPERT", RESTRICT)
 RESTRICT_PROTECTION = getattr(ACTIVE, "RESTRICT_PROTECTION", RESTRICT)
-_GROUPED_RULES = frozenset().union(*(members for _, members, _ in RESTRICT_GROUPS))
+# QUESTION_SCREEN_GROUPS는 1.4에서 생겼다. 그 전 버전으로 롤백하면 카드 뽑기 전 질문 검사도
+# 그 버전의 RESTRICT 하나만 쓴다.
+QUESTION_SCREEN_GROUPS = getattr(ACTIVE, "QUESTION_SCREEN_GROUPS", ())
+QUESTION_RESTRICT = getattr(ACTIVE, "QUESTION_RESTRICT", RESTRICT)
+QUESTION_RESTRICT_SCOPE = getattr(ACTIVE, "QUESTION_RESTRICT_SCOPE", RESTRICT)
+QUESTION_RESTRICT_EXPERT = getattr(ACTIVE, "QUESTION_RESTRICT_EXPERT", RESTRICT)
+QUESTION_RESTRICT_PROTECTION = getattr(ACTIVE, "QUESTION_RESTRICT_PROTECTION", RESTRICT)
+
+
+def _pick_group_notice(groups, rules, default: str) -> str:
+    """그룹은 정의된 순서가 우선순위다. rules가 비었거나 어느 그룹에도 없는 ID가 하나라도
+    있으면 안전한 쪽인 보안 문구(default)를 쓴다."""
+    rules = set(rules)
+    grouped = frozenset().union(*(members for _, members, _ in groups))
+    if not groups or not rules or not rules <= grouped:
+        return default
+    for _, members, notice in groups:
+        if rules & members:
+            return notice
+    return default
 
 
 def restrict_notice(rules) -> str:
-    """입력 restrict 안내를 규칙 그룹으로 고른다.
+    """상담 채팅의 입력 restrict 안내를 규칙 그룹으로 고른다."""
+    return _pick_group_notice(RESTRICT_GROUPS, rules, RESTRICT)
 
-    그룹은 정의된 순서가 우선순위다. rules가 비었거나 어느 그룹에도 없는 ID가 하나라도
-    있으면 안전한 쪽인 보안 문구(RESTRICT)를 쓴다.
-    """
-    rules = set(rules)
-    if not RESTRICT_GROUPS or not rules or not rules <= _GROUPED_RULES:
-        return RESTRICT
-    for _, members, notice in RESTRICT_GROUPS:
-        if rules & members:
-            return notice
-    return RESTRICT
+
+def question_screen_notice(rules) -> str:
+    """타로 카드 뽑기 전 질문 검사의 restrict 안내를 규칙 그룹으로 고른다."""
+    return _pick_group_notice(QUESTION_SCREEN_GROUPS, rules, QUESTION_RESTRICT)

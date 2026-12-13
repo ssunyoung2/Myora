@@ -11,7 +11,9 @@ import unittest
 from unittest.mock import patch
 
 from app.prompts import policy_versions
-from app.prompts.policy_versions import v1_1, v1_2, v1_3
+from app.prompts.policy_versions import v1_1, v1_2, v1_3, v1_4
+
+VERSION_MODULES = {"1.1": v1_1, "1.2": v1_2, "1.3": v1_3, "1.4": v1_4}
 
 
 class FakeV12:
@@ -42,6 +44,49 @@ class PolicyVersionSwitchTests(unittest.TestCase):
             self.assertTrue(hasattr(v1_2, field), field)
         for field in (*required, "BLOCK", "RESTRICT_GROUPS"):
             self.assertTrue(hasattr(v1_3, field), field)
+        for field in (*required, "BLOCK", "RESTRICT_GROUPS", "QUESTION_SCREEN_GROUPS",
+                      "HISTORY_COMPATIBLE_VERSIONS"):
+            self.assertTrue(hasattr(v1_4, field), field)
+
+    def test_v1_4_changes_input_check_and_adds_question_groups_and_history(self):
+        self.assertEqual(v1_4.VERSION, "1.4")
+        self.assertNotEqual(v1_4.INPUT_CHECK_INSTRUCTION, v1_3.INPUT_CHECK_INSTRUCTION)
+        # 1.3 지시는 그대로 남기고 기준 예시만 덧붙였다.
+        for line in v1_3.INPUT_CHECK_INSTRUCTION.splitlines():
+            self.assertIn(line, v1_4.INPUT_CHECK_INSTRUCTION)
+        for field in (
+            "COMMON_POLICY", "OUTPUT_CHECK_INSTRUCTION", "RESTRICT", "RESTRICT_GROUPS", "BLOCK",
+            "INCIVILITY", "OUT_OF_SCOPE", "OUT_OF_SCOPE_GUIDE", "CRISIS",
+        ):
+            self.assertEqual(getattr(v1_4, field), getattr(v1_3, field), field)
+        self.assertEqual(
+            [(name, members) for name, members, _ in v1_4.QUESTION_SCREEN_GROUPS],
+            [(name, members) for name, members, _ in v1_4.RESTRICT_GROUPS],
+        )
+
+    def test_history_compatible_versions_share_policy_and_output_check(self):
+        """대화를 이어 쓰는 버전은 답변이 같은 기준으로 검사를 통과했어야 한다."""
+        self.assertIn(v1_4.VERSION, v1_4.HISTORY_COMPATIBLE_VERSIONS)
+        for version in v1_4.HISTORY_COMPATIBLE_VERSIONS:
+            module = VERSION_MODULES[version]
+            self.assertEqual(module.COMMON_POLICY, v1_4.COMMON_POLICY, version)
+            self.assertEqual(module.OUTPUT_CHECK_INSTRUCTION, v1_4.OUTPUT_CHECK_INSTRUCTION, version)
+
+    def test_rollback_before_v1_4_uses_only_current_version_history(self):
+        import app.prompts.guardrail as g
+        import app.services.guardrail_responses as r
+
+        try:
+            for old in (v1_3, v1_2, v1_1):
+                with patch.object(policy_versions, "ACTIVE", old):
+                    importlib.reload(g)
+                    importlib.reload(r)
+                    self.assertEqual(g.HISTORY_POLICY_VERSIONS, {old.VERSION})
+                    self.assertEqual(r.question_screen_notice(["G03"]), old.RESTRICT)
+        finally:
+            importlib.reload(g)
+            importlib.reload(r)
+        self.assertEqual(g.HISTORY_POLICY_VERSIONS, {"1.1", "1.2", "1.3", "1.4"})
 
     def test_v1_3_only_adds_restrict_groups(self):
         """1.3은 restrict 그룹 문구만 더했다. 판정 지시와 기존 문구는 1.2와 같다."""

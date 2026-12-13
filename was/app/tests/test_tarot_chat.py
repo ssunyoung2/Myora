@@ -75,6 +75,37 @@ class TarotGuardrailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.messages[0].content, "위험한 원문")
 
 
+class TarotHistoryVersionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_compatible_versions_stay_in_context_and_on_screen(self) -> None:
+        def message(seq, role, content, version):
+            return SimpleNamespace(
+                id=seq, role=role, seq=seq, content=content, policy_version=version,
+                source=None, created_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        current = reading([
+            message(1, ChatRole.user, "1.2 질문", "1.2"),
+            message(2, ChatRole.assistant, "1.2 답변", "1.2"),
+            message(3, ChatRole.user, "옛 질문", "1.0"),          # 호환 목록에 없는 버전
+            message(4, ChatRole.user, "검사 중", None),            # 아직 완료되지 않은 질문
+        ])
+        session = FakeSession()
+        with (
+            patch.object(tarot_chat, "_load_reading", return_value=current),
+            patch.object(tarot_chat, "safe_answer",
+                         AsyncMock(return_value=SafeAnswer("답변", "새 질문"))) as safe,
+        ):
+            response = await tarot_chat.create_chat_message(
+                1, uuid4(), ChatCreate(message="새 질문"), session, None)
+
+        history = safe.await_args.args[4]
+        self.assertEqual([item["content"] for item in history], ["1.2 질문", "1.2 답변"])
+        shown = [item.content for item in response.messages]
+        self.assertIn("1.2 질문", shown)
+        self.assertIn("1.2 답변", shown)
+        self.assertNotIn("옛 질문", shown)
+        self.assertNotIn("검사 중", shown)
+
+
 class TarotAdminQuestionLimitTests(unittest.IsolatedAsyncioTestCase):
     """공통 채팅과 같은 question_limit_for()를 쓰므로 관리자 한도도 그대로 적용된다."""
 

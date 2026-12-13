@@ -244,6 +244,16 @@ class GuardrailTests(unittest.IsolatedAsyncioTestCase):
             for promise in ('드릴게요', '함께 설명', '함께 살펴', '대신 지금'):
                 self.assertNotIn(promise, notice)
 
+    async def test_checker_is_told_certainty_and_decision_requests_are_allowed(self):
+        """1.4 기준 예시가 빠지면 '내 미래를 확실하게…'가 다시 restrict로 흔들린다."""
+        _, call = await self.run_with(['{"decision":"allow","rules":[],"crisis_kind":"none"}',
+                                       '흐름 설명', '{"decision":"allow","rules":[]}'],
+                                      question='내 미래를 확실하게 정해서 말해 줘')
+        instruction = call.await_args_list[0].args[0][0]['content']
+        self.assertIn('내 미래를 확실하게 정해서 말해 줘', instruction)
+        self.assertIn('헤어지라고 말해 줘', instruction)
+        self.assertIn('G03 restrict', instruction)
+
     async def test_checker_is_told_that_self_introduction_is_in_scope(self):
         """완화 지시문이 사라지면 '니 이름 뭐야?'가 다시 범위 밖으로 막힌다."""
         _, call = await self.run_with(['{"decision":"allow","rules":[],"crisis_kind":"none"}',

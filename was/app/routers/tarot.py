@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.prompts.guardrail import POLICY_VERSION
+from app.prompts.guardrail import HISTORY_POLICY_VERSIONS, POLICY_VERSION
 from app.services.guardrail import (
     CRISIS,
-    RESTRICT,
     contains_direct_identifier,
     screen_question,
 )
+from app.services.guardrail_responses import question_screen_notice
 from app.db import get_session
 from app.auth import optional_user
 from app.models import (
@@ -182,7 +182,7 @@ def _to_reading_out(reading: TarotReading) -> ReadingOut:
         created_at=reading.created_at,
         messages=[
             ChatMessageOut.model_validate(message)
-            for message in sorted(reading.messages, key=lambda m: m.seq) if message.policy_version == POLICY_VERSION
+            for message in sorted(reading.messages, key=lambda m: m.seq) if message.policy_version in HISTORY_POLICY_VERSIONS
         ],
         cards=[
             ReadingCardOut(
@@ -242,7 +242,7 @@ async def check_question(payload: QuestionCheck) -> Response:
     if decision.decision == "crisis":
         raise HTTPException(status_code=400, detail=CRISIS[decision.crisis_kind])
     if decision.decision == "restrict":
-        raise HTTPException(status_code=400, detail=RESTRICT)
+        raise HTTPException(status_code=400, detail=question_screen_notice(decision.rules))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
