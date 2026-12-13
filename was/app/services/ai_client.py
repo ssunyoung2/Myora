@@ -70,6 +70,9 @@ async def completion(
     }
     if check:
         payload["response_format"] = {"type": "json_object"}
+        # 같은 입력에 판정이 흔들리지 않도록 입력·출력 검사만 샘플링을 끈다.
+        # 답변 생성은 기본 temperature를 그대로 쓴다.
+        payload["temperature"] = 0
 
     emit_ai_request_log(
         feature=feature,
